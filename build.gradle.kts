@@ -85,6 +85,12 @@ loom {
     }
 }
 
+dependencies {
+    testImplementation(sourceSets["client"].output)
+    testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.2")
+}
+
 java {
     withSourcesJar()
     targetCompatibility = requiredJava
@@ -92,6 +98,10 @@ java {
 }
 
 tasks {
+    test {
+        useJUnitPlatform()
+    }
+
     processResources {
         inputs.property("id", project.property("mod.id"))
         inputs.property("name", project.property("mod.name"))

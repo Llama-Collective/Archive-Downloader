@@ -17,15 +17,12 @@ import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 import com.andrews.archivedownloader.wrapper.client.UiMinecraftClient;
 import com.andrews.archivedownloader.wrapper.platform.UiPlatform;
 
@@ -41,10 +38,6 @@ public class AttachmentManager {
         t.setDaemon(true);
         return t;
     });
-    private static final long MAX_TOTAL_UNZIPPED_BYTES = 1_000_000_000L; // ~1GB
-    private static final long MAX_SINGLE_ENTRY_BYTES = 512L * 1024 * 1024; // 512MB per entry
-    private static final int MAX_ENTRY_COUNT = 20000;
-    private static final int MAX_ZIP_DEPTH = 4; // guards against nested-zip / zip-quine recursion
     private static final int MAX_DOWNLOAD_REDIRECTS = 5;
     private static final String FASTSTREAM_PREFIX = "https://faststream.online/player/#";
 
@@ -225,7 +218,7 @@ public class AttachmentManager {
                 .header("User-Agent", com.andrews.archivedownloader.network.ArchiveNetworkManager.USER_AGENT);
         com.andrews.archivedownloader.network.ArchiveNetworkManager.applyApiAuthorization(requestBuilder, server, url);
         HttpRequest request = requestBuilder.build();
-        httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray())
+        httpClient.sendAsync(request, LimitedDownload.bodyHandler(LimitedDownload.MAX_BYTES))
                 .thenAccept(response -> {
                     int status = response.statusCode();
                     if (status >= 300 && status < 400 && redirectsRemaining > 0) {
@@ -455,7 +448,7 @@ public class AttachmentManager {
             client.execute(() -> downloadStatus = "Using cached WDL archive...");
             CompletableFuture.supplyAsync(() -> {
                         try {
-                            return Files.readAllBytes(existingPath);
+                            return LimitedDownload.read(existingPath, LimitedDownload.MAX_BYTES);
                         } catch (Exception e) {
                             throw new CompletionException(e);
                         }
@@ -479,13 +472,16 @@ public class AttachmentManager {
     }
 
     private CompletableFuture<SaveResult> processAttachmentBytes(ArchiveAttachment attachment, byte[] data, boolean fromCache) {
-        CompletableFuture<Path> rawSaveFuture;
-        if (!fromCache && attachment != null && attachment.wdl() != null) {
-            rawSaveFuture = saveRawWdlZipAsync(attachment, data);
-        } else {
-            rawSaveFuture = CompletableFuture.completedFuture(null);
+        if (data.length > LimitedDownload.MAX_BYTES) {
+            return CompletableFuture.failedFuture(new java.io.IOException("Download exceeds allowed size"));
         }
-        return rawSaveFuture.thenCompose(path -> saveAsync(attachment, data));
+        // Do not retain malicious archives in the cache when extraction rejects them.
+        return saveAsync(attachment, data).thenCompose(result -> {
+            if (!fromCache && attachment != null && attachment.wdl() != null) {
+                return saveRawWdlZipAsync(attachment, data).thenApply(path -> result);
+            }
+            return CompletableFuture.completedFuture(result);
+        });
     }
 
     private Path findExistingDownloadedAttachment(ArchiveAttachment attachment) {
@@ -850,7 +846,7 @@ public class AttachmentManager {
                             worldName = "world";
                         }
                     }
-                    ExtractionOutcome outcome = extractWorldsFromZip(data, baseTargetDir, worldName);
+                    WorldArchiveExtractor.Result outcome = WorldArchiveExtractor.extract(data, baseTargetDir, worldName);
                     Path primaryWorld = outcome.primaryWorldDir() != null ? outcome.primaryWorldDir() : baseTargetDir;
                     String primaryName = primaryWorld.getFileName() != null ? primaryWorld.getFileName().toString() : worldName;
                     return new SaveResult(primaryName, primaryWorld, true, outcome.worldNames());
@@ -903,203 +899,6 @@ public class AttachmentManager {
         return candidate;
     }
 
-    private Path ensureUniqueDirectory(Path dir, String name) throws Exception {
-        Path candidate = resolveContained(dir, name);
-        int counter = 1;
-        while (Files.exists(candidate)) {
-            candidate = resolveContained(dir, name + "_" + counter);
-            counter++;
-        }
-        return candidate;
-    }
-
-    private ExtractionOutcome extractWorldsFromZip(byte[] zipBytes, Path baseTargetDir, String defaultWorldName) throws Exception {
-        ExtractionStats stats = new ExtractionStats();
-        extractWorldsFromZipInternal(zipBytes, baseTargetDir, defaultWorldName, stats, false, 0);
-        List<String> worldNames = stats.worldDirs.stream()
-            .map(path -> path.getFileName() != null ? path.getFileName().toString() : "world")
-            .toList();
-        return new ExtractionOutcome(stats.primaryWorldDir != null ? stats.primaryWorldDir : baseTargetDir, worldNames);
-    }
-
-    private void extractWorldsFromZipInternal(byte[] zipBytes, Path baseTargetDir, String defaultWorldName, ExtractionStats stats, boolean isNested, int depth) throws Exception {
-        if (depth > MAX_ZIP_DEPTH) {
-            throw new IllegalStateException("Archive nesting too deep");
-        }
-        Path tempZip = Files.createTempFile("ldl_wdl_", ".zip");
-        try {
-            Files.write(tempZip, zipBytes, StandardOpenOption.TRUNCATE_EXISTING);
-            try (ZipFile zipFile = new ZipFile(tempZip.toFile())) {
-                ArrayList<String> roots = new ArrayList<>();
-                Enumeration<? extends ZipEntry> scan = zipFile.entries();
-                while (scan.hasMoreElements()) {
-                    ZipEntry entry = scan.nextElement();
-                    if (entry.isDirectory())
-                        continue;
-                    String name = entry.getName().replace("\\", "/");
-                    if (shouldIgnoreZipEntry(name))
-                        continue;
-                    if (name.endsWith("level.dat")) {
-                        String parent = name.contains("/") ? name.substring(0, name.lastIndexOf('/')) : "";
-                        if (!roots.contains(parent)) {
-                            roots.add(parent);
-                        }
-                    }
-                }
-
-                if (roots.isEmpty()) {
-                    if (isNested) {
-                        return;
-                    } else {
-                        throw new IllegalStateException("No world (level.dat) found in archive");
-                    }
-                }
-
-                ArrayList<WorldTarget> worldTargets = new ArrayList<>();
-                for (String root : roots) {
-                    String worldName = root.isEmpty()
-                            ? defaultWorldName
-                            : root.substring(root.lastIndexOf('/') >= 0 ? root.lastIndexOf('/') + 1 : 0);
-                    Path worldDir = ensureUniqueDirectory(baseTargetDir, worldName);
-                    Files.createDirectories(worldDir);
-                    worldTargets.add(new WorldTarget(root, worldDir));
-                    if (stats.primaryWorldDir == null) {
-                        stats.primaryWorldDir = worldDir;
-                    }
-                    stats.worldDirs.add(worldDir);
-                }
-
-                Enumeration<? extends ZipEntry> entries = zipFile.entries();
-                while (entries.hasMoreElements()) {
-                    ZipEntry entry = entries.nextElement();
-                    if (entry.isDirectory())
-                        continue;
-                    String entryName = entry.getName().replace("\\", "/");
-                    if (shouldIgnoreZipEntry(entryName))
-                        continue;
-                    stats.totalEntries++;
-                    if (stats.totalEntries > MAX_ENTRY_COUNT) {
-                        throw new IllegalStateException("Archive has too many files to extract");
-                    }
-
-                    if (entryName.toLowerCase(Locale.ROOT).endsWith(".zip")) {
-                        byte[] nestedBytes = readEntryBytesWithLimit(zipFile, entry, stats);
-                        String nestedDefaultName = entryName.contains("/") ? entryName.substring(entryName.lastIndexOf('/') + 1) : entryName;
-                        if (nestedDefaultName.toLowerCase(Locale.ROOT).endsWith(".zip")) {
-                            nestedDefaultName = nestedDefaultName.substring(0, nestedDefaultName.length() - 4);
-                        }
-                        extractWorldsFromZipInternal(nestedBytes, baseTargetDir, nestedDefaultName, stats, true, depth + 1);
-                        continue;
-                    }
-
-                    WorldTarget target = matchWorld(entryName, worldTargets);
-                    if (target == null)
-                        continue;
-
-                    String relative = target.root().isEmpty() ? entryName : entryName.substring(target.root().length());
-                    if (relative.startsWith("/")) {
-                        relative = relative.substring(1);
-                    }
-                    Path resolved = target.dir().resolve(relative).normalize();
-                    if (!resolved.startsWith(target.dir())) {
-                        continue;
-                    }
-                    Files.createDirectories(resolved.getParent());
-                    copyEntryWithLimit(zipFile, entry, resolved, stats);
-                }
-            }
-        } finally {
-            try {
-                Files.deleteIfExists(tempZip);
-            } catch (Exception ignored) {
-            }
-        }
-    }
-
-    private WorldTarget matchWorld(String entryName, List<WorldTarget> targets) {
-        if (targets.isEmpty())
-            return null;
-        if (targets.size() == 1)
-            return targets.get(0);
-
-        for (WorldTarget target : targets) {
-            String root = target.root();
-            if (root.isEmpty()) {
-                continue;
-            } else if (entryName.equals(root) || entryName.startsWith(root + "/")) {
-                return target;
-            }
-        }
-        return targets.get(0);
-    }
-
-    private record WorldTarget(String root, Path dir) {}
-
-    private boolean shouldIgnoreZipEntry(String name) {
-        String normalized = name.replace("\\", "/");
-        return normalized.startsWith("__MACOSX/") || normalized.equals("__MACOSX") || normalized.contains("/__MACOSX/");
-    }
-
-    private long copyEntryWithLimit(ZipFile zipFile, ZipEntry entry, Path destination, ExtractionStats stats) throws Exception {
-        long declaredSize = entry.getSize();
-        if (declaredSize > MAX_SINGLE_ENTRY_BYTES) {
-            throw new IllegalStateException("Archive entry exceeds allowed size");
-        }
-
-        byte[] buffer = new byte[8192];
-        long written = 0;
-        try (var is = zipFile.getInputStream(entry);
-                var os = Files.newOutputStream(destination, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
-            int read;
-            while ((read = is.read(buffer)) != -1) {
-                if (written + read > MAX_SINGLE_ENTRY_BYTES) {
-                    throw new IllegalStateException("Archive entry exceeds allowed size");
-                }
-                if (stats.totalBytes + written + read > MAX_TOTAL_UNZIPPED_BYTES) {
-                    throw new IllegalStateException("Archive is too large to extract");
-                }
-                os.write(buffer, 0, read);
-                written += read;
-            }
-        } catch (Exception e) {
-            try {
-                Files.deleteIfExists(destination);
-            } catch (Exception ignored) {
-            }
-            throw e;
-        }
-        stats.totalBytes += written;
-        return written;
-    }
-
-    private byte[] readEntryBytesWithLimit(ZipFile zipFile, ZipEntry entry, ExtractionStats stats) throws Exception {
-        long declaredSize = entry.getSize();
-        if (declaredSize > MAX_SINGLE_ENTRY_BYTES) {
-            throw new IllegalStateException("Archive entry exceeds allowed size");
-        }
-        if (declaredSize > Integer.MAX_VALUE) {
-            throw new IllegalStateException("Archive entry size invalid");
-        }
-        // Do not trust the attacker-declared uncompressed size for the initial allocation; cap it
-        // and let the read loop grow the buffer as real bytes arrive (bounded by the limits below).
-        int initial = declaredSize > 0 ? (int) Math.min(declaredSize, 65536L) : 8192;
-        byte[] buffer = new byte[initial];
-        int offset = 0;
-        try (var is = zipFile.getInputStream(entry)) {
-            int read;
-            while ((read = is.read(buffer, offset, buffer.length - offset)) != -1) {
-                offset += read;
-                if (offset > MAX_SINGLE_ENTRY_BYTES || stats.totalBytes + offset > MAX_TOTAL_UNZIPPED_BYTES) {
-                    throw new IllegalStateException("Archive entry exceeds allowed size");
-                }
-                if (offset == buffer.length) {
-                    buffer = Arrays.copyOf(buffer, buffer.length * 2);
-                }
-            }
-        }
-        return Arrays.copyOf(buffer, offset);
-    }
-
     private void showDownloadToast(
         SaveResult result,
         String fileName,
@@ -1149,15 +948,6 @@ public class AttachmentManager {
         }
         return originalFileName;
     }
-
-    private static class ExtractionStats {
-        long totalBytes = 0;
-        int totalEntries = 0;
-        Path primaryWorldDir;
-        List<Path> worldDirs = new ArrayList<>();
-    }
-
-    private record ExtractionOutcome(Path primaryWorldDir, List<String> worldNames) {}
 
     private record WorldEditMirrorResult(boolean copied, boolean alreadyPresent, Path path) {
         private static final WorldEditMirrorResult NONE = new WorldEditMirrorResult(false, false, null);
