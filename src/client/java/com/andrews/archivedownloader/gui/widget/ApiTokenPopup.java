@@ -180,6 +180,10 @@ public class ApiTokenPopup implements UiRenderable, UiEventListener {
         clearButton.active = !validating && canClearToken;
     }
 
+    public CustomTextField inputField() {
+        return tokenField;
+    }
+
     public void dismiss() {
         tokenField.setFocused(false);
     }

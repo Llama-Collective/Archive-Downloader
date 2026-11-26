@@ -1012,6 +1012,7 @@ public class ArchiveDownloaderScreen extends UiScreenBase {
 
     @Override
     protected void renderScreen(UiRenderContext renderContext, int mouseX, int mouseY, float delta) {
+        syncTextInputFocus();
         int leftPanelWidth = showChannelPanel ? SIDEBAR_WIDTH : 0;
         super.renderScreen(renderContext, mouseX, mouseY, delta);
 
@@ -1367,12 +1368,49 @@ public class ArchiveDownloaderScreen extends UiScreenBase {
         return super.shouldCloseOnEsc();
     }
 
-    //? >=26.3 {
+    private void syncTextInputFocus() {
+        // The fields are rendered manually, so register keyboard focus with the screen.
+        CustomTextField field = null;
+        if (apiTokenPopup != null) {
+            field = apiTokenPopup.inputField();
+        } else if (semanticSearchPopup == null && updatePopup == null && discordPopup == null
+                && !showServerDropdown && !showDetailOverlay
+                && (detailPanel == null || !detailPanel.hasImageViewerOpen())) {
+            field = searchField;
+        }
+        if (field != null && !field.isFocused()) {
+            field = null;
+        }
+        if (this.getFocused() != field) {
+            this.setFocused(field);
+        }
+    }
+
+    //? >=1.21.9 {
+    @Override
+    public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
+        syncTextInputFocus();
+        return super.keyPressed(event);
+    }
+
     @Override
     public boolean charTyped(net.minecraft.client.input.CharacterEvent event) {
-        return CustomTextField.dispatchCharacter(event.codepoint()) || super.charTyped(event);
+        syncTextInputFocus();
+        return super.charTyped(event);
     }
-    //? }
+    //? } else {
+    /*@Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        syncTextInputFocus();
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean charTyped(char character, int modifiers) {
+        syncTextInputFocus();
+        return super.charTyped(character, modifiers);
+    }
+    *///? }
 
     @Override
     public void onClose() {

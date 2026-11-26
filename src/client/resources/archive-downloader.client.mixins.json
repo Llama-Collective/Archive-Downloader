@@ -4,6 +4,7 @@
 	"compatibilityLevel": "${java}",
 	"plugin": "com.andrews.archivedownloader.mixin.client.MixinClientPlugin",
 	"client": [
+		"EditBoxAccessor",
 		"LitematicaGuiMainMenuMixin"
 	],
 	"injectors": {
