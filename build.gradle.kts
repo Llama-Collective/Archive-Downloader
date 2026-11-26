@@ -165,6 +165,8 @@ publishMods {
         projectId = property("publish.curseforge") as String
         accessToken = providers.environmentVariable("CURSEFORGE_TOKEN")
         minecraftVersions.addAll(property("mod.mc_targets").toString().split(' '))
+        clientRequired = true
+        serverRequired = false
         requires {
             slug = "fabric-api"
         }
