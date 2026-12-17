@@ -44,12 +44,17 @@ public abstract class UiScreenBase extends Screen {
         return client != null && client.isCurrentScreen(this);
     }
 
-    //? >=26.1 {
+    //? >=26.4 {
     @Override
+    public final void extractRenderState(GuiGraphicsExtractor context) {
+        renderScreen(UiRenderContext.from(context), context.mouseX(), context.mouseY(), context.partialTicks());
+    }
+    //? } else if >=26.1 {
+    /*@Override
     public final void extractRenderState(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
         renderScreen(UiRenderContext.from(context), mouseX, mouseY, delta);
     }
-    //? } else {
+    *///? } else {
      /*@Override
      public final void render(GuiGraphics context, int mouseX, int mouseY, float delta) {
          renderScreen(UiRenderContext.from(context), mouseX, mouseY, delta);
@@ -57,9 +62,11 @@ public abstract class UiScreenBase extends Screen {
     *///? }
 
     protected void renderScreen(UiRenderContext context, int mouseX, int mouseY, float delta) {
-        //? >=26.1 {
-        super.extractRenderState(context.graphics(), mouseX, mouseY, delta);
-        //? } else {
+        //? >=26.4 {
+        super.extractRenderState(context.graphics());
+        //? } else if >=26.1 {
+        /*super.extractRenderState(context.graphics(), mouseX, mouseY, delta);
+        *///? } else {
         /*super.render(context.graphics(), mouseX, mouseY, delta);
         *///? }
     }

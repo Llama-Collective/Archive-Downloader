@@ -42,7 +42,12 @@ public class UiBasicToast implements Toast {
         Font renderer = Minecraft.getInstance().font;
         int maxLineWidth = WIDTH - 24;
         this.wrappedTitle = renderer.split(this.title, maxLineWidth);
-        this.wrappedBody = (body != null && !body.getString().isEmpty())
+        //? >=26.4 {
+        boolean hasBody = body != null && !body.getString(FormattedText.DEFAULT_MAX_ITERATION).isEmpty();
+        //? } else {
+        /*boolean hasBody = body != null && !body.getString().isEmpty();
+        *///? }
+        this.wrappedBody = hasBody
                 ? renderer.split(body, maxLineWidth)
                 : java.util.List.of();
         int lines = wrappedTitle.size() + wrappedBody.size();

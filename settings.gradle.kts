@@ -18,8 +18,8 @@ plugins {
 stonecutter {
     create(rootProject) {
         // See https://stonecutter.kikugie.dev/wiki/start/#choosing-minecraft-versions
-        versions("1.20.4","1.20.6", "1.21.1", "1.21.2", "1.21.4" ,"1.21.5", "1.21.8", "1.21.10", "1.21.11", "26.1.2", "26.2", "26.3")
-        vcsVersion = "26.3"
+        versions("1.20.4","1.20.6", "1.21.1", "1.21.2", "1.21.4" ,"1.21.5", "1.21.8", "1.21.10", "1.21.11", "26.1.2", "26.2", "26.3", "26.4.1")
+        vcsVersion = "26.4.1"
     }
 }
 

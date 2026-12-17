@@ -22,12 +22,28 @@ public abstract class UiButtonBase extends Button {
         super(x, y, width, height, message.nativeComponent(), onPress, DEFAULT_NARRATION);
     }
 
-    //? >=26.1 {
+    //? >=26.4 {
+    // 26.4 dropped mouse/delta from the extract chain; keep the coordinates passed to render(),
+    // which may be adjusted for scrolled panels, and fall back to the extractor's own.
+    private boolean hasRenderMouse;
+    private int renderMouseX;
+    private int renderMouseY;
+    private float renderDelta;
+
     @Override
+    protected final void extractContents(GuiGraphicsExtractor context) {
+        if (hasRenderMouse) {
+            renderContents(UiRenderContext.from(context), renderMouseX, renderMouseY, renderDelta);
+        } else {
+            renderContents(UiRenderContext.from(context), context.mouseX(), context.mouseY(), context.partialTicks());
+        }
+    }
+    //? } else if >=26.1 {
+    /*@Override
     protected final void extractContents(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
         renderContents(UiRenderContext.from(context), mouseX, mouseY, delta);
     }
-    //? } else if >=1.21.11 {
+    *///? } else if >=1.21.11 {
     // @Override
     // protected final void renderContents(GuiGraphics context, int mouseX, int
     // mouseY, float delta) {
@@ -43,9 +59,19 @@ public abstract class UiButtonBase extends Button {
     protected abstract void drawText(UiRenderContext context, UiFont font, int color);
 
     public final void render(UiRenderContext context, int mouseX, int mouseY, float delta) {
-        //? >=26.1 {
-        super.extractWidgetRenderState(context.graphics(), mouseX, mouseY, delta);
-        //? } else {
+        //? >=26.4 {
+        hasRenderMouse = true;
+        renderMouseX = mouseX;
+        renderMouseY = mouseY;
+        renderDelta = delta;
+        try {
+            super.extractWidgetRenderState(context.graphics());
+        } finally {
+            hasRenderMouse = false;
+        }
+        //? } else if >=26.1 {
+        /*super.extractWidgetRenderState(context.graphics(), mouseX, mouseY, delta);
+        *///? } else {
          /*super.render(context.graphics(), mouseX, mouseY, delta);
         *///? }
     }

@@ -7,7 +7,12 @@ import com.andrews.archivedownloader.wrapper.gui.UiFont;
 import com.andrews.archivedownloader.wrapper.render.UiTextureId;
 import com.andrews.archivedownloader.wrapper.toast.UiBasicToast;
 import com.mojang.blaze3d.platform.NativeImage;
-import net.minecraft.client.renderer.texture.DynamicTexture;
+//? >=26.4 {
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.TextureResources;
+//? } else {
+/*import net.minecraft.client.renderer.texture.DynamicTexture;
+*///? }
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.resources.Identifier;
 import java.util.UUID;
@@ -117,9 +122,15 @@ public final class UiMinecraftClient {
         /*Identifier texId = new Identifier("archivedownloader", pathPrefix + "/" + id);
         *///? }
 
-        //? >=1.21.5 {
-         nativeClient.getTextureManager().register(texId, new DynamicTexture(() -> pathPrefix, image));
-        //? } else {
+        //? >=26.4 {
+        // The GPU copy outlives the image, so it can be freed right away (callers only read its size).
+        try (image) {
+            TextureResources resources = TextureResources.from2dImage(() -> pathPrefix, image);
+            nativeClient.getTextureManager().registerProvider(texId, new ExternalTextureProvider(resources));
+        }
+        //? } else if >=1.21.5 {
+        /*nativeClient.getTextureManager().register(texId, new DynamicTexture(() -> pathPrefix, image));
+        *///? } else {
         /*nativeClient.getTextureManager().register(texId, new DynamicTexture(image));
         *///? }
         return new UiTextureId(texId);

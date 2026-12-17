@@ -39,13 +39,15 @@ public abstract class LitematicaGuiMainMenuMixin extends GuiBase {
     private void archive$createArchiveButton(int x, int y, int width) {
         String label = "Archive Browser";
         ButtonGeneric button = new ButtonGeneric(x, y, width, 20, label, null, new String[] { "Open the Llama Collective archive browser" });
-        addButton(button, (btn, mouseButton) -> 
+        addButton(button, (btn, mouseButton) -> {
             //? >=26.2 {
-            Minecraft.getInstance().gui.setScreen(new ArchiveDownloaderScreen())
+            Minecraft.getInstance().gui.setScreen(new ArchiveDownloaderScreen());
             //? } else {
-            // Minecraft.getInstance().setScreen(new ArchiveDownloaderScreen())
+            // Minecraft.getInstance().setScreen(new ArchiveDownloaderScreen());
             //? }
-        );
+            //? >=26.4
+            return true;
+        });
     }
 
     @Unique

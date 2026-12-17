@@ -44,6 +44,11 @@ dependencies {
 
     var mcVersion = sc.current.version;
 
+    // Litematica, MaLiLib and WorldEdit only publish 26.4 builds; they work on the 26.4.1 hotfix.
+    if (mcVersion == "26.4.1") {
+        mcVersion = "26.4"
+    }
+
     if (mcVersion == "26.3") {
         modImplementation("maven.modrinth:bEpr0Arc:fEqsesPK")
     } else {
